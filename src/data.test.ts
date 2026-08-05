@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultData, isAppData, loadData, parseAppData, saveData, selectCards, shuffled, STORAGE_KEY } from './data'
+import { defaultData, isAppData, loadData, parseAppData, saveData, selectCards, shouldAutoRead, shuffled, STORAGE_KEY } from './data'
 import type { Card } from './types'
 
 const cards: Card[] = [
@@ -37,11 +37,23 @@ describe('isAppData', () => {
     })).toBe(false)
   })
 
-  it('自動読み上げ設定がない旧バックアップを安全に移行する', () => {
+  it('旧自動読み上げ設定を両面へ安全に移行する', () => {
     const oldSettings = { ...defaultData.settings } as Partial<typeof defaultData.settings>
-    delete oldSettings.autoTts
-    const migrated = parseAppData({ ...defaultData, settings: oldSettings })
-    expect(migrated?.settings.autoTts).toBe(false)
+    delete oldSettings.autoTtsMode
+    const migrated = parseAppData({ ...defaultData, settings: { ...oldSettings, autoTts: true } })
+    expect(migrated?.settings.autoTtsMode).toBe('both')
+  })
+})
+
+describe('shouldAutoRead', () => {
+  it('表、裏、両面の指定を区別する', () => {
+    expect(shouldAutoRead('off', 'front')).toBe(false)
+    expect(shouldAutoRead('front', 'front')).toBe(true)
+    expect(shouldAutoRead('front', 'back')).toBe(false)
+    expect(shouldAutoRead('back', 'front')).toBe(false)
+    expect(shouldAutoRead('back', 'back')).toBe(true)
+    expect(shouldAutoRead('both', 'front')).toBe(true)
+    expect(shouldAutoRead('both', 'back')).toBe(true)
   })
 })
 

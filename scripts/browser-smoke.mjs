@@ -71,7 +71,7 @@ const seed = {
       { id: 'card-2', front: 'reliable', back: '信頼できる', correctCount: 0, incorrectCount: 0, lastReviewedAt: null, bookmarked: false },
     ],
   }],
-  settings: { selectedDictionaryId: 'browser-dictionary', flipMode: 'normal', shuffle: false, ttsLanguage: 'auto', autoTts: false, reviewFilter: 'all' },
+  settings: { selectedDictionaryId: 'browser-dictionary', flipMode: 'normal', shuffle: false, ttsLanguage: 'auto', autoTtsMode: 'off', reviewFilter: 'all' },
 }
 
 let cdp
@@ -90,7 +90,7 @@ try {
     const answers = [...document.querySelectorAll('.answer-button')].map((element) => element.getBoundingClientRect())
     return {
       title: document.querySelector('.brand-main').textContent.trim(),
-      dictionary: document.querySelector('.brand small').textContent.replace('⌄', '').trim(),
+      dictionary: document.querySelector('.dictionary-trigger > span').textContent.trim(),
       brandCenter: brand.left + brand.width / 2,
       viewportCenter: innerWidth / 2,
       answerHeights: answers.map((rect) => rect.height),
@@ -100,9 +100,10 @@ try {
     }
   })()`)
   assert(mobile.title === 'OboeCard', '中央ロゴの表記が不正です')
-  assert(mobile.dictionary === seed.dictionaries[0].name, '辞書名が中央ロゴ下にありません')
+  assert(mobile.dictionary === seed.dictionaries[0].name, '辞書名がヘッダー左側にありません')
   assert(Math.abs(mobile.brandCenter - mobile.viewportCenter) < 2, '中央ロゴが画面中央にありません')
   assert(mobile.answerHeights.every((height) => height >= 56), '回答ボタンの高さが56px未満です')
+  assert(mobile.answerHeights.every((height) => height <= 80), '回答ボタンが縦に引き伸ばされています')
   assert(mobile.answerWidths.every((width) => width >= 120), '回答ボタンの幅が不足しています')
   assert(!mobile.overflow, 'スマホ幅で横スクロールが発生しています')
   assert(mobile.question === 'ephemeral', '最初のカードが表示されていません')
@@ -115,7 +116,9 @@ try {
   await delay(150)
   await cdp.evaluate(`(() => {
     const row = [...document.querySelectorAll('.setting-row')].find((element) => element.textContent.includes('自動読み上げ'))
-    row.querySelector('input').click()
+    const select = row.querySelector('select')
+    select.value = 'both'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
     document.querySelector('.manager-header .icon-button').click()
   })()`)
   await delay(200)
@@ -135,9 +138,26 @@ try {
 
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
   await delay(200)
-  const desktop = await cdp.evaluate(`({ overflow: document.documentElement.scrollWidth > innerWidth, cardWidth: document.querySelector('.flashcard').getBoundingClientRect().width })`)
+  await cdp.evaluate(`document.querySelector('.topbar .icon-button').click()`)
+  await delay(150)
+  await cdp.evaluate(`document.querySelector('.dictionary-edit-toggle').click()`)
+  await delay(150)
+  const desktop = await cdp.evaluate(`(() => {
+    const answerHeight = document.querySelector('.answer-button').getBoundingClientRect().height
+    const item = document.querySelector('.dictionary-item').getBoundingClientRect()
+    const edit = document.querySelector('.dictionary-edit').getBoundingClientRect()
+    return {
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      cardWidth: document.querySelector('.flashcard').getBoundingClientRect().width,
+      answerHeight,
+      editorContained: edit.left >= item.left && edit.right <= item.right,
+      editorInputWidth: document.querySelector('.dictionary-edit input').getBoundingClientRect().width,
+    }
+  })()`)
   assert(!desktop.overflow, 'デスクトップ幅で横スクロールが発生しています')
   assert(desktop.cardWidth >= 900, 'デスクトップでカード表示面積が不足しています')
+  assert(desktop.answerHeight >= 56 && desktop.answerHeight <= 80, 'デスクトップの回答ボタン高さが不正です')
+  assert(desktop.editorContained && desktop.editorInputWidth > 200, '辞書編集欄が管理パネルから見切れています')
 
   console.log('Browser smoke test passed: mobile layout, centered brand, auto TTS, answer persistence, desktop layout')
 } finally {

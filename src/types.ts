@@ -18,13 +18,14 @@ export type Dictionary = {
 }
 
 export type ReviewFilter = 'unanswered' | 'incorrect' | 'correct' | 'all' | 'bookmarked'
+export type AutoTtsMode = 'off' | 'front' | 'back' | 'both'
 
 export type Settings = {
   selectedDictionaryId: string | null
   flipMode: 'normal' | 'always'
   shuffle: boolean
   ttsLanguage: 'auto' | 'ja' | 'en'
-  autoTts: boolean
+  autoTtsMode: AutoTtsMode
   reviewFilter: ReviewFilter
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { cardsToCsv, CsvError, parseCsv } from './csv'
-import { createDictionary, loadData, parseAppData, saveData, selectCards, shuffled } from './data'
+import { createDictionary, loadData, parseAppData, saveData, selectCards, shouldAutoRead, shuffled } from './data'
 import { downloadText, safeFileName } from './files'
 import type { AppData, Card, Dictionary, ReviewFilter, Settings } from './types'
 
@@ -22,6 +22,7 @@ function updateDictionary(data: AppData, dictionaryId: string, updater: (diction
 function App() {
   const [data, setData] = useState<AppData>(() => loadData())
   const [managerOpen, setManagerOpen] = useState(false)
+  const [editingDictionaryId, setEditingDictionaryId] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [sessionIds, setSessionIds] = useState<string[]>([])
@@ -127,11 +128,15 @@ function App() {
   }
 
   useEffect(() => {
-    if (!data.settings.autoTts || managerOpen || !currentCard) return
+    if (managerOpen || !currentCard) return
+    const visibleSide = data.settings.flipMode === 'normal'
+      ? (revealed ? 'back' : 'front')
+      : (revealed ? 'front' : 'back')
+    if (!shouldAutoRead(data.settings.autoTtsMode, visibleSide)) return
     const text = revealed ? response : question
     if (text) speakText(text)
     return () => window.speechSynthesis?.cancel()
-  }, [currentCard?.id, data.settings.autoTts, data.settings.flipMode, data.settings.ttsLanguage, managerOpen, question, response, revealed, speakText])
+  }, [currentCard?.id, data.settings.autoTtsMode, data.settings.flipMode, data.settings.ttsLanguage, managerOpen, question, response, revealed, speakText])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -233,12 +238,12 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <span className="progress" aria-label="進捗">
-          {sessionIds.length ? `${Math.min(position + 1, sessionIds.length)} / ${sessionIds.length}` : '—'}
-        </span>
+        <button className="dictionary-trigger" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
+          <span>{selectedDictionary?.name ?? '辞書を選択'}</span>
+          <small aria-label="進捗">{sessionIds.length ? `${Math.min(position + 1, sessionIds.length)} / ${sessionIds.length}` : '—'}</small>
+        </button>
         <button className="brand" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
           <span className="brand-main"><img src="/icon.svg" alt="" /><span>OboeCard</span></span>
-          {selectedDictionary && <small>{selectedDictionary.name}<span aria-hidden="true">⌄</span></small>}
         </button>
         <button className="icon-button" onClick={() => setManagerOpen(true)} aria-label="設定と辞書管理">設定</button>
       </header>
@@ -326,16 +331,18 @@ function App() {
                 <div className="dictionary-list">
                   {data.dictionaries.map((dictionary) => (
                     <div className={`dictionary-item ${dictionary.id === selectedDictionary?.id ? 'selected' : ''}`} key={dictionary.id}>
-                      <button className="dictionary-select" onClick={() => { changeSettings({ selectedDictionaryId: dictionary.id }); setManagerOpen(false) }}>
-                        <strong>{dictionary.name}</strong><small>{dictionary.cards.length}枚</small>
-                      </button>
-                      <details>
-                        <summary>編集</summary>
+                      <div className="dictionary-row">
+                        <button className="dictionary-select" onClick={() => { changeSettings({ selectedDictionaryId: dictionary.id }); setManagerOpen(false) }}>
+                          <strong>{dictionary.name}</strong><small>{dictionary.cards.length}枚</small>
+                        </button>
+                        <button className="dictionary-edit-toggle" aria-expanded={editingDictionaryId === dictionary.id} onClick={() => setEditingDictionaryId((current) => current === dictionary.id ? null : dictionary.id)}>編集</button>
+                      </div>
+                      {editingDictionaryId === dictionary.id && (
                         <div className="dictionary-edit">
                           <label>辞書名<input defaultValue={dictionary.name} onBlur={(event) => renameDictionary(dictionary.id, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
                           <button className="danger-text" onClick={() => deleteDictionary(dictionary)}>辞書を削除</button>
                         </div>
-                      </details>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -345,7 +352,7 @@ function App() {
                 <h3>復習設定</h3>
                 <label className="setting-row"><span>出題方向</span><select value={data.settings.flipMode} onChange={(event) => changeSettings({ flipMode: event.target.value as Settings['flipMode'] })}><option value="normal">通常</option><option value="always">常に反転</option></select></label>
                 <label className="setting-row"><span>読み上げ言語</span><select value={data.settings.ttsLanguage} onChange={(event) => changeSettings({ ttsLanguage: event.target.value as Settings['ttsLanguage'] })}><option value="auto">自動</option><option value="ja">日本語</option><option value="en">英語</option></select></label>
-                <label className="setting-row"><span><strong>自動読み上げ</strong><small>問題と答えを表示したときに再生</small></span><input className="toggle" type="checkbox" checked={data.settings.autoTts} onChange={(event) => changeSettings({ autoTts: event.target.checked })} disabled={!ttsSupported} /></label>
+                <label className="setting-row"><span><strong>自動読み上げ</strong><small>CSV本来の表・裏を指定</small></span><select value={data.settings.autoTtsMode} onChange={(event) => changeSettings({ autoTtsMode: event.target.value as Settings['autoTtsMode'] })} disabled={!ttsSupported}><option value="off">しない</option><option value="front">表</option><option value="back">裏</option><option value="both">両面</option></select></label>
                 {!ttsSupported && <p className="manager-note">このブラウザは読み上げに対応していません。</p>}
               </section>
 

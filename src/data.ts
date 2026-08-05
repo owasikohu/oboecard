@@ -1,4 +1,4 @@
-import type { AppData, Card, Dictionary, ReviewFilter } from './types'
+import type { AppData, AutoTtsMode, Card, Dictionary, ReviewFilter } from './types'
 
 export const STORAGE_KEY = 'oboecard.appData.v1'
 
@@ -9,7 +9,7 @@ export const defaultData: AppData = {
     flipMode: 'normal',
     shuffle: true,
     ttsLanguage: 'auto',
-    autoTts: false,
+    autoTtsMode: 'off',
     reviewFilter: 'unanswered',
   },
 }
@@ -56,7 +56,7 @@ export function isAppData(value: unknown): value is AppData {
     (settings.flipMode === 'normal' || settings.flipMode === 'always') &&
     typeof settings.shuffle === 'boolean' &&
     ['auto', 'ja', 'en'].includes(String(settings.ttsLanguage)) &&
-    typeof settings.autoTts === 'boolean' &&
+    ['off', 'front', 'back', 'both'].includes(String(settings.autoTtsMode)) &&
     ['unanswered', 'incorrect', 'correct', 'all', 'bookmarked'].includes(String(settings.reviewFilter))
   if (!validSettings) return false
 
@@ -79,10 +79,14 @@ export function isAppData(value: unknown): value is AppData {
 export function parseAppData(value: unknown): AppData | null {
   if (!value || typeof value !== 'object') return null
   const candidate = value as { settings?: Record<string, unknown> }
-  const migrated = candidate.settings && candidate.settings.autoTts === undefined
-    ? { ...value, settings: { ...candidate.settings, autoTts: false } }
+  const migrated = candidate.settings && candidate.settings.autoTtsMode === undefined
+    ? { ...value, settings: { ...candidate.settings, autoTtsMode: candidate.settings.autoTts === true ? 'both' : 'off' } }
     : value
   return isAppData(migrated) ? migrated : null
+}
+
+export function shouldAutoRead(mode: AutoTtsMode, side: 'front' | 'back'): boolean {
+  return mode === 'both' || mode === side
 }
 
 export function loadData(storage: Pick<Storage, 'getItem'> = localStorage): AppData {
