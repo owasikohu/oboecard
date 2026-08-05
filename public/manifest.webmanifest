@@ -1,0 +1,14 @@
+{
+  "name": "Oboe Card",
+  "short_name": "Oboe",
+  "description": "ローカルファーストの単語カード",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ec",
+  "theme_color": "#f6f3ec",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

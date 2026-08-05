@@ -1,0 +1,33 @@
+export type Card = {
+  id: string
+  front: string
+  back: string
+  correctCount: number
+  incorrectCount: number
+  lastReviewedAt: string | null
+  bookmarked: boolean
+}
+
+export type Dictionary = {
+  id: string
+  name: string
+  fileName?: string
+  createdAt: string
+  updatedAt: string
+  cards: Card[]
+}
+
+export type ReviewFilter = 'unanswered' | 'incorrect' | 'correct' | 'all' | 'bookmarked'
+
+export type Settings = {
+  selectedDictionaryId: string | null
+  flipMode: 'normal' | 'always'
+  shuffle: boolean
+  ttsLanguage: 'auto' | 'ja' | 'en'
+  reviewFilter: ReviewFilter
+}
+
+export type AppData = {
+  dictionaries: Dictionary[]
+  settings: Settings
+}
