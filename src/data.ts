@@ -9,6 +9,7 @@ export const defaultData: AppData = {
     flipMode: 'normal',
     shuffle: true,
     ttsLanguage: 'auto',
+    autoTts: false,
     reviewFilter: 'unanswered',
   },
 }
@@ -55,6 +56,7 @@ export function isAppData(value: unknown): value is AppData {
     (settings.flipMode === 'normal' || settings.flipMode === 'always') &&
     typeof settings.shuffle === 'boolean' &&
     ['auto', 'ja', 'en'].includes(String(settings.ttsLanguage)) &&
+    typeof settings.autoTts === 'boolean' &&
     ['unanswered', 'incorrect', 'correct', 'all', 'bookmarked'].includes(String(settings.reviewFilter))
   if (!validSettings) return false
 
@@ -74,12 +76,21 @@ export function isAppData(value: unknown): value is AppData {
   })
 }
 
+export function parseAppData(value: unknown): AppData | null {
+  if (!value || typeof value !== 'object') return null
+  const candidate = value as { settings?: Record<string, unknown> }
+  const migrated = candidate.settings && candidate.settings.autoTts === undefined
+    ? { ...value, settings: { ...candidate.settings, autoTts: false } }
+    : value
+  return isAppData(migrated) ? migrated : null
+}
+
 export function loadData(storage: Pick<Storage, 'getItem'> = localStorage): AppData {
   try {
     const raw = storage.getItem(STORAGE_KEY)
     if (!raw) return defaultData
     const parsed: unknown = JSON.parse(raw)
-    return isAppData(parsed) ? parsed : defaultData
+    return parseAppData(parsed) ?? defaultData
   } catch {
     return defaultData
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { cardsToCsv, CsvError, parseCsv } from './csv'
-import { createDictionary, isAppData, loadData, saveData, selectCards, shuffled } from './data'
+import { createDictionary, loadData, parseAppData, saveData, selectCards, shuffled } from './data'
 import { downloadText, safeFileName } from './files'
 import type { AppData, Card, Dictionary, ReviewFilter, Settings } from './types'
 
@@ -36,6 +36,8 @@ function App() {
   const currentCard = selectedDictionary?.cards.find((card) => card.id === currentId) ?? null
   const complete = sessionIds.length > 0 && position >= sessionIds.length
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
+  const question = currentCard && (data.settings.flipMode === 'normal' ? currentCard.front : currentCard.back)
+  const response = currentCard && (data.settings.flipMode === 'normal' ? currentCard.back : currentCard.front)
 
   const changeSettings = useCallback((settings: Partial<Settings>) => {
     setData((current) => ({ ...current, settings: { ...current.settings, ...settings } }))
@@ -60,6 +62,19 @@ function App() {
   useEffect(() => {
     setRevealed(false)
   }, [data.settings.flipMode])
+
+  useEffect(() => {
+    if (!managerOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setManagerOpen(false)
+    }
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = ''
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [managerOpen])
 
   const goPrevious = useCallback(() => {
     setPosition((value) => Math.max(0, value - 1))
@@ -98,14 +113,25 @@ function App() {
     })))
   }
 
-  const speak = (event: MouseEvent, text: string) => {
-    event.stopPropagation()
+  const speakText = useCallback((text: string) => {
     if (!ttsSupported) return
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     if (data.settings.ttsLanguage !== 'auto') utterance.lang = data.settings.ttsLanguage === 'ja' ? 'ja-JP' : 'en-US'
     window.speechSynthesis.speak(utterance)
+  }, [data.settings.ttsLanguage, ttsSupported])
+
+  const speak = (event: MouseEvent, text: string) => {
+    event.stopPropagation()
+    speakText(text)
   }
+
+  useEffect(() => {
+    if (!data.settings.autoTts || managerOpen || !currentCard) return
+    const text = revealed ? response : question
+    if (text) speakText(text)
+    return () => window.speechSynthesis?.cancel()
+  }, [currentCard?.id, data.settings.autoTts, data.settings.flipMode, data.settings.ttsLanguage, managerOpen, question, response, revealed, speakText])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -161,8 +187,8 @@ function App() {
     event.target.value = ''
     if (!file) return
     try {
-      const candidate: unknown = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
-      if (!isAppData(candidate)) throw new Error('invalid')
+      const candidate = parseAppData(JSON.parse((await file.text()).replace(/^\uFEFF/, '')))
+      if (!candidate) throw new Error('invalid')
       if (!window.confirm('バックアップを復元しますか？\n現在の全データはバックアップの内容で置き換わります。')) return
       setData(candidate)
       const restoredDictionary = candidate.dictionaries.find((item) => item.id === candidate.settings.selectedDictionaryId)
@@ -202,19 +228,18 @@ function App() {
     downloadText(cardsToCsv(cards), fileName, 'text/csv;charset=utf-8', true)
   }
 
-  const question = currentCard && (data.settings.flipMode === 'normal' ? currentCard.front : currentCard.back)
-  const response = currentCard && (data.settings.flipMode === 'normal' ? currentCard.back : currentCard.front)
   const answeredCurrent = currentCard ? answeredIds.current.has(currentCard.id) : false
 
   return (
     <main className="app-shell">
       <header className="topbar">
-        <button className="dictionary-trigger" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
-          <span>{selectedDictionary?.name ?? 'Oboe Card'}</span><span aria-hidden="true">⌄</span>
-        </button>
         <span className="progress" aria-label="進捗">
           {sessionIds.length ? `${Math.min(position + 1, sessionIds.length)} / ${sessionIds.length}` : '—'}
         </span>
+        <button className="brand" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
+          <span className="brand-main"><img src="/icon.svg" alt="" /><span>OboeCard</span></span>
+          {selectedDictionary && <small>{selectedDictionary.name}<span aria-hidden="true">⌄</span></small>}
+        </button>
         <button className="icon-button" onClick={() => setManagerOpen(true)} aria-label="設定と辞書管理">設定</button>
       </header>
 
@@ -301,7 +326,7 @@ function App() {
                 <div className="dictionary-list">
                   {data.dictionaries.map((dictionary) => (
                     <div className={`dictionary-item ${dictionary.id === selectedDictionary?.id ? 'selected' : ''}`} key={dictionary.id}>
-                      <button className="dictionary-select" onClick={() => changeSettings({ selectedDictionaryId: dictionary.id })}>
+                      <button className="dictionary-select" onClick={() => { changeSettings({ selectedDictionaryId: dictionary.id }); setManagerOpen(false) }}>
                         <strong>{dictionary.name}</strong><small>{dictionary.cards.length}枚</small>
                       </button>
                       <details>
@@ -320,6 +345,8 @@ function App() {
                 <h3>復習設定</h3>
                 <label className="setting-row"><span>出題方向</span><select value={data.settings.flipMode} onChange={(event) => changeSettings({ flipMode: event.target.value as Settings['flipMode'] })}><option value="normal">通常</option><option value="always">常に反転</option></select></label>
                 <label className="setting-row"><span>読み上げ言語</span><select value={data.settings.ttsLanguage} onChange={(event) => changeSettings({ ttsLanguage: event.target.value as Settings['ttsLanguage'] })}><option value="auto">自動</option><option value="ja">日本語</option><option value="en">英語</option></select></label>
+                <label className="setting-row"><span><strong>自動読み上げ</strong><small>問題と答えを表示したときに再生</small></span><input className="toggle" type="checkbox" checked={data.settings.autoTts} onChange={(event) => changeSettings({ autoTts: event.target.checked })} disabled={!ttsSupported} /></label>
+                {!ttsSupported && <p className="manager-note">このブラウザは読み上げに対応していません。</p>}
               </section>
 
               <section className="manager-section">

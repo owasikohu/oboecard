@@ -24,6 +24,7 @@ export type Settings = {
   flipMode: 'normal' | 'always'
   shuffle: boolean
   ttsLanguage: 'auto' | 'ja' | 'en'
+  autoTts: boolean
   reviewFilter: ReviewFilter
 }
 

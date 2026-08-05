@@ -23,11 +23,15 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #d99070; outline-offset: 2px; }
 
 .app-shell { min-height: 100dvh; display: grid; grid-template-rows: auto auto auto 1fr auto; max-width: 1050px; margin: 0 auto; padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom); }
-.topbar { min-height: 62px; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
-.dictionary-trigger, .icon-button { border: 0; background: transparent; }
-.dictionary-trigger { display: flex; gap: 8px; align-items: center; justify-self: start; padding: 0 8px; font-weight: 720; font-size: 1.08rem; }
+.topbar { min-height: 76px; display: grid; grid-template-columns: minmax(64px, 1fr) auto minmax(64px, 1fr); align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
+.brand, .icon-button { border: 0; background: transparent; }
+.brand { justify-self: center; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 14px; }
+.brand-main { display: flex; align-items: center; gap: 8px; color: var(--ink); font-family: Georgia, "Noto Serif JP", serif; font-size: 1.24rem; font-weight: 700; letter-spacing: -.02em; }
+.brand-main img { width: 30px; height: 30px; border-radius: 7px; }
+.brand small { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .7rem; font-weight: 500; }
 .icon-button { padding: 0 10px; color: var(--muted); font-size: .9rem; }
-.progress { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; }
+.topbar .icon-button { justify-self: end; }
+.progress { justify-self: start; padding-left: 10px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; }
 .notice { margin: 10px 0 0; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; white-space: pre-line; border: 1px solid #dbbba9; background: #fff7ef; border-radius: 8px; font-size: .9rem; }
 .notice button { border: 0; background: transparent; text-decoration: underline; }
 
@@ -88,6 +92,12 @@ input { width: 100%; border: 1px solid var(--line); border-radius: 7px; backgrou
 .dictionary-edit label { display: grid; gap: 6px; color: var(--muted); font-size: .8rem; }
 .danger-text { min-height: 44px; margin-top: 8px; border: 0; background: transparent; color: var(--red); padding: 0; }
 .setting-row { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.setting-row > span { display: grid; gap: 2px; }
+.setting-row > span small { color: var(--muted); font-size: .72rem; font-weight: 400; }
+.toggle { appearance: none; flex: 0 0 auto; width: 50px; min-height: 30px; height: 30px; border: 1px solid #aaa89f; border-radius: 999px; background: #d9d7cf; padding: 2px; transition: background-color .15s ease; }
+.toggle::before { content: ""; display: block; width: 24px; height: 24px; border-radius: 50%; background: white; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s ease; }
+.toggle:checked { border-color: var(--green); background: var(--green); }
+.toggle:checked::before { transform: translateX(20px); }
 .button-stack { display: grid; gap: 8px; }
 .button-stack button { width: 100%; text-align: left; }
 .manager-note, .shortcuts p { color: var(--muted); font-size: .8rem; line-height: 1.6; }
@@ -96,8 +106,12 @@ input { width: 100%; border: 1px solid var(--line); border-radius: 7px; backgrou
 
 @media (max-width: 620px) {
   .app-shell { padding-left: 12px; padding-right: 12px; }
-  .topbar { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
-  .dictionary-trigger span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar { grid-template-columns: minmax(48px, 1fr) auto minmax(48px, 1fr); gap: 2px; }
+  .brand { max-width: 190px; padding-left: 4px; padding-right: 4px; }
+  .brand small { max-width: 180px; }
+  .brand-main { font-size: 1.08rem; }
+  .brand-main img { width: 27px; height: 27px; }
+  .progress { padding-left: 4px; font-size: .78rem; }
   .review-controls { gap: 7px; padding: 10px 0; }
   .review-controls label { flex: 1 1 145px; justify-content: space-between; }
   .review-controls select { flex: 1; min-width: 0; }

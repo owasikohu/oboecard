@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultData, isAppData, loadData, saveData, selectCards, shuffled, STORAGE_KEY } from './data'
+import { defaultData, isAppData, loadData, parseAppData, saveData, selectCards, shuffled, STORAGE_KEY } from './data'
 import type { Card } from './types'
 
 const cards: Card[] = [
@@ -35,6 +35,13 @@ describe('isAppData', () => {
       ...defaultData,
       dictionaries: [{ id: 'd', name: '辞書', createdAt: '', updatedAt: '', cards: [{ ...cards[0], correctCount: -1 }] }],
     })).toBe(false)
+  })
+
+  it('自動読み上げ設定がない旧バックアップを安全に移行する', () => {
+    const oldSettings = { ...defaultData.settings } as Partial<typeof defaultData.settings>
+    delete oldSettings.autoTts
+    const migrated = parseAppData({ ...defaultData, settings: oldSettings })
+    expect(migrated?.settings.autoTts).toBe(false)
   })
 })
 
