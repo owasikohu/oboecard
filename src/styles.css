@@ -96,6 +96,9 @@ input { width: 100%; border: 1px solid var(--line); border-radius: 7px; backgrou
 .setting-row { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .setting-row > span { display: grid; gap: 2px; }
 .setting-row > span small { color: var(--muted); font-size: .72rem; font-weight: 400; }
+.rate-control { width: min(240px, 58%); display: grid !important; grid-template-columns: minmax(100px, 1fr) 48px; align-items: center; gap: 8px !important; }
+.rate-control input { min-height: 44px; padding: 0; accent-color: var(--green); }
+.rate-control output { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; text-align: right; }
 .button-stack { display: grid; gap: 8px; }
 .button-stack button { width: 100%; text-align: left; }
 .manager-note, .shortcuts p { color: var(--muted); font-size: .8rem; line-height: 1.6; }

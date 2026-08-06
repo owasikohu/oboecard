@@ -9,6 +9,7 @@ export const defaultData: AppData = {
     flipMode: 'normal',
     shuffle: true,
     ttsLanguage: 'auto',
+    ttsRate: 1,
     autoTtsMode: 'off',
     reviewFilter: 'unanswered',
   },
@@ -56,6 +57,7 @@ export function isAppData(value: unknown): value is AppData {
     (settings.flipMode === 'normal' || settings.flipMode === 'always') &&
     typeof settings.shuffle === 'boolean' &&
     ['auto', 'ja', 'en'].includes(String(settings.ttsLanguage)) &&
+    typeof settings.ttsRate === 'number' && Number.isFinite(settings.ttsRate) && settings.ttsRate >= 0.5 && settings.ttsRate <= 2 &&
     ['off', 'front', 'back', 'both'].includes(String(settings.autoTtsMode)) &&
     ['unanswered', 'incorrect', 'correct', 'all', 'bookmarked'].includes(String(settings.reviewFilter))
   if (!validSettings) return false
@@ -79,14 +81,27 @@ export function isAppData(value: unknown): value is AppData {
 export function parseAppData(value: unknown): AppData | null {
   if (!value || typeof value !== 'object') return null
   const candidate = value as { settings?: Record<string, unknown> }
-  const migrated = candidate.settings && candidate.settings.autoTtsMode === undefined
-    ? { ...value, settings: { ...candidate.settings, autoTtsMode: candidate.settings.autoTts === true ? 'both' : 'off' } }
-    : value
+  if (!candidate.settings) return null
+  const settings = { ...candidate.settings }
+  if (settings.autoTtsMode === undefined) settings.autoTtsMode = settings.autoTts === true ? 'both' : 'off'
+  if (settings.ttsRate === undefined) settings.ttsRate = 1
+  const migrated = { ...value, settings }
   return isAppData(migrated) ? migrated : null
 }
 
 export function shouldAutoRead(mode: AutoTtsMode, side: 'front' | 'back'): boolean {
   return mode === 'both' || mode === side
+}
+
+export function recordAnswer(card: Card, correct: boolean, filter: ReviewFilter, reviewedAt: string): Card {
+  return {
+    ...card,
+    correctCount: card.correctCount + (correct ? 1 : 0),
+    incorrectCount: correct && filter === 'incorrect'
+      ? 0
+      : card.incorrectCount + (correct ? 0 : 1),
+    lastReviewedAt: reviewedAt,
+  }
 }
 
 export function loadData(storage: Pick<Storage, 'getItem'> = localStorage): AppData {

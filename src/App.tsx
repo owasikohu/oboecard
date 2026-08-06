@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { cardsToCsv, CsvError, parseCsv } from './csv'
-import { createDictionary, loadData, parseAppData, saveData, selectCards, shouldAutoRead, shuffled } from './data'
+import { createDictionary, loadData, parseAppData, recordAnswer, saveData, selectCards, shouldAutoRead, shuffled } from './data'
 import { downloadText, safeFileName } from './files'
 import type { AppData, Card, Dictionary, ReviewFilter, Settings } from './types'
 
@@ -94,15 +94,12 @@ function App() {
     setData((current) => updateDictionary(current, selectedDictionary.id, (dictionary) => ({
       ...dictionary,
       updatedAt: reviewedAt,
-      cards: dictionary.cards.map((card) => card.id === currentCard.id ? {
-        ...card,
-        correctCount: card.correctCount + (correct ? 1 : 0),
-        incorrectCount: card.incorrectCount + (correct ? 0 : 1),
-        lastReviewedAt: reviewedAt,
-      } : card),
+      cards: dictionary.cards.map((card) => card.id === currentCard.id
+        ? recordAnswer(card, correct, data.settings.reviewFilter, reviewedAt)
+        : card),
     })))
     goNext()
-  }, [currentCard, goNext, revealed, selectedDictionary])
+  }, [currentCard, data.settings.reviewFilter, goNext, revealed, selectedDictionary])
 
   const toggleBookmark = (event?: MouseEvent) => {
     event?.stopPropagation()
@@ -119,8 +116,9 @@ function App() {
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     if (data.settings.ttsLanguage !== 'auto') utterance.lang = data.settings.ttsLanguage === 'ja' ? 'ja-JP' : 'en-US'
+    utterance.rate = data.settings.ttsRate
     window.speechSynthesis.speak(utterance)
-  }, [data.settings.ttsLanguage, ttsSupported])
+  }, [data.settings.ttsLanguage, data.settings.ttsRate, ttsSupported])
 
   const speak = (event: MouseEvent, text: string) => {
     event.stopPropagation()
@@ -136,7 +134,7 @@ function App() {
     const text = revealed ? response : question
     if (text) speakText(text)
     return () => window.speechSynthesis?.cancel()
-  }, [currentCard?.id, data.settings.autoTtsMode, data.settings.flipMode, data.settings.ttsLanguage, managerOpen, question, response, revealed, speakText])
+  }, [currentCard?.id, data.settings.autoTtsMode, data.settings.flipMode, data.settings.ttsLanguage, data.settings.ttsRate, managerOpen, question, response, revealed, speakText])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -144,7 +142,7 @@ function App() {
       if (managerOpen || target?.matches('input, textarea, select, button, [contenteditable="true"]')) return
       if (event.code === 'Space') {
         event.preventDefault()
-        if (currentCard) setRevealed(true)
+        if (currentCard) setRevealed((current) => !current)
       } else if (event.key === '1') answer(false)
       else if (event.key === '2') answer(true)
       else if (event.key === 'ArrowLeft') goPrevious()
@@ -277,7 +275,7 @@ function App() {
                 setPosition(0); setRevealed(false); answeredIds.current.clear()
               }} actionLabel="もう一度" />
             ) : currentCard ? (
-              <article className={`flashcard ${revealed ? 'is-revealed' : ''}`} onClick={() => setRevealed(true)} aria-live="polite">
+              <article className={`flashcard ${revealed ? 'is-revealed' : ''}`} onClick={() => setRevealed((current) => !current)} aria-live="polite">
                 <div className="card-tools">
                   <button className={`tool-button ${currentCard.bookmarked ? 'active' : ''}`} onClick={toggleBookmark} aria-pressed={currentCard.bookmarked}>
                     {currentCard.bookmarked ? '★ 保存済み' : '☆ ブックマーク'}
@@ -290,7 +288,7 @@ function App() {
                   <p className="side-label">{revealed ? '答え' : '問題'}</p>
                   <p className="card-text">{revealed ? response : question}</p>
                   {!revealed && <button className="reveal-button" onClick={(event) => { event.stopPropagation(); setRevealed(true) }}>答えを見る</button>}
-                  {revealed && <p className="answer-hint">正解か不正解を選んでください</p>}
+                  {revealed && <p className="answer-hint">カードをタップすると問題に戻ります</p>}
                 </div>
               </article>
             ) : null}
@@ -352,6 +350,7 @@ function App() {
                 <h3>復習設定</h3>
                 <label className="setting-row"><span>出題方向</span><select value={data.settings.flipMode} onChange={(event) => changeSettings({ flipMode: event.target.value as Settings['flipMode'] })}><option value="normal">通常</option><option value="always">常に反転</option></select></label>
                 <label className="setting-row"><span>読み上げ言語</span><select value={data.settings.ttsLanguage} onChange={(event) => changeSettings({ ttsLanguage: event.target.value as Settings['ttsLanguage'] })}><option value="auto">自動</option><option value="ja">日本語</option><option value="en">英語</option></select></label>
+                <label className="setting-row rate-setting"><span><strong>読み上げ速度</strong><small>0.5〜2.0倍</small></span><span className="rate-control"><input type="range" min="0.5" max="2" step="0.1" value={data.settings.ttsRate} onChange={(event) => changeSettings({ ttsRate: Number(event.target.value) })} disabled={!ttsSupported} /><output>{data.settings.ttsRate.toFixed(1)}倍</output></span></label>
                 <label className="setting-row"><span><strong>自動読み上げ</strong><small>CSV本来の表・裏を指定</small></span><select value={data.settings.autoTtsMode} onChange={(event) => changeSettings({ autoTtsMode: event.target.value as Settings['autoTtsMode'] })} disabled={!ttsSupported}><option value="off">しない</option><option value="front">表</option><option value="back">裏</option><option value="both">両面</option></select></label>
                 {!ttsSupported && <p className="manager-note">このブラウザは読み上げに対応していません。</p>}
               </section>
@@ -370,7 +369,7 @@ function App() {
 
               <section className="manager-section shortcuts">
                 <h3>キーボード</h3>
-                <p><kbd>Space</kbd> 答え　<kbd>1</kbd> 不正解　<kbd>2</kbd> 正解</p>
+                <p><kbd>Space</kbd> 表裏切替　<kbd>1</kbd> 不正解　<kbd>2</kbd> 正解</p>
                 <p><kbd>←</kbd><kbd>→</kbd> 移動　<kbd>R</kbd> 反転　<kbd>S</kbd> シャッフル</p>
               </section>
             </div>

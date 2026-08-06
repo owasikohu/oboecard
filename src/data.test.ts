@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultData, isAppData, loadData, parseAppData, saveData, selectCards, shouldAutoRead, shuffled, STORAGE_KEY } from './data'
+import { defaultData, isAppData, loadData, parseAppData, recordAnswer, saveData, selectCards, shouldAutoRead, shuffled, STORAGE_KEY } from './data'
 import type { Card } from './types'
 
 const cards: Card[] = [
@@ -40,8 +40,24 @@ describe('isAppData', () => {
   it('旧自動読み上げ設定を両面へ安全に移行する', () => {
     const oldSettings = { ...defaultData.settings } as Partial<typeof defaultData.settings>
     delete oldSettings.autoTtsMode
+    delete oldSettings.ttsRate
     const migrated = parseAppData({ ...defaultData, settings: { ...oldSettings, autoTts: true } })
     expect(migrated?.settings.autoTtsMode).toBe('both')
+    expect(migrated?.settings.ttsRate).toBe(1)
+  })
+})
+
+describe('recordAnswer', () => {
+  it('間違った問題の復習中に正解すると不正解状態を解除する', () => {
+    const reviewed = recordAnswer(cards[3], true, 'incorrect', '2026-08-06T00:00:00.000Z')
+    expect(reviewed.correctCount).toBe(2)
+    expect(reviewed.incorrectCount).toBe(0)
+  })
+
+  it('通常の出題では累積不正解数を維持する', () => {
+    const reviewed = recordAnswer(cards[3], true, 'all', '2026-08-06T00:00:00.000Z')
+    expect(reviewed.correctCount).toBe(2)
+    expect(reviewed.incorrectCount).toBe(1)
   })
 })
 

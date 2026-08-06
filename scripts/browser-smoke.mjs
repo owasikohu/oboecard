@@ -71,7 +71,7 @@ const seed = {
       { id: 'card-2', front: 'reliable', back: '信頼できる', correctCount: 0, incorrectCount: 0, lastReviewedAt: null, bookmarked: false },
     ],
   }],
-  settings: { selectedDictionaryId: 'browser-dictionary', flipMode: 'normal', shuffle: false, ttsLanguage: 'auto', autoTtsMode: 'off', reviewFilter: 'all' },
+  settings: { selectedDictionaryId: 'browser-dictionary', flipMode: 'normal', shuffle: false, ttsLanguage: 'auto', ttsRate: 1, autoTtsMode: 'off', reviewFilter: 'all' },
 }
 
 let cdp
@@ -110,8 +110,16 @@ try {
 
   await cdp.evaluate(`(() => {
     window.__spoken = []
-    window.speechSynthesis.speak = (utterance) => window.__spoken.push(utterance.text)
+    window.speechSynthesis.speak = (utterance) => window.__spoken.push({ text: utterance.text, rate: utterance.rate })
     document.querySelector('.topbar .icon-button').click()
+  })()`)
+  await delay(150)
+  await cdp.evaluate(`(() => {
+    const rateRow = [...document.querySelectorAll('.setting-row')].find((element) => element.textContent.includes('読み上げ速度'))
+    const rate = rateRow.querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(rate, '1.5')
+    rate.dispatchEvent(new Event('input', { bubbles: true }))
+    rate.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
   await delay(150)
   await cdp.evaluate(`(() => {
@@ -124,8 +132,18 @@ try {
   await delay(200)
   await cdp.evaluate(`document.querySelector('.reveal-button').click()`)
   await delay(200)
+  await cdp.evaluate(`document.querySelector('.flashcard').click()`)
+  await delay(150)
+  const returnedToFront = await cdp.evaluate(`document.querySelector('.card-text').textContent`)
+  assert(returnedToFront === 'ephemeral', '答えから問題へ戻せません')
+  await cdp.evaluate(`document.querySelector('.flashcard').click()`)
+  await delay(150)
   const spoken = await cdp.evaluate(`window.__spoken`)
-  assert(JSON.stringify(spoken) === JSON.stringify(['ephemeral', '一時的']), `自動読み上げ対象が不正です: ${JSON.stringify(spoken)}`)
+  const expectedSpeech = [
+    { text: 'ephemeral', rate: 1.5 }, { text: '一時的', rate: 1.5 },
+    { text: 'ephemeral', rate: 1.5 }, { text: '一時的', rate: 1.5 },
+  ]
+  assert(JSON.stringify(spoken) === JSON.stringify(expectedSpeech), `自動読み上げ対象または速度が不正です: ${JSON.stringify(spoken)}`)
 
   await cdp.evaluate(`document.querySelector('.answer-button.correct').click()`)
   await delay(200)
