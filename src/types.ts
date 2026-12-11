@@ -1,36 +1,29 @@
+export type Side = 'front' | 'back'
+export type Mastery = null | 0 | 1 | 2 | 3
 export type Card = {
   id: string
   front: string
   back: string
-  correctCount: number
-  incorrectCount: number
+  mastery: Mastery
+  intervalMs: number
+  dueAt: string | null
   lastReviewedAt: string | null
-  bookmarked: boolean
+  streak: number
 }
-
 export type Dictionary = {
   id: string
   name: string
   fileName?: string
   createdAt: string
   updatedAt: string
+  direction: Side
   cards: Card[]
 }
-
-export type ReviewFilter = 'unanswered' | 'incorrect' | 'correct' | 'all' | 'bookmarked'
-export type AutoTtsMode = 'off' | 'front' | 'back' | 'both'
-
+export type AutoTtsMode = 'off' | Side | 'both'
 export type Settings = {
   selectedDictionaryId: string | null
-  flipMode: 'normal' | 'always'
-  shuffle: boolean
   ttsLanguage: 'auto' | 'ja' | 'en'
   ttsRate: number
   autoTtsMode: AutoTtsMode
-  reviewFilter: ReviewFilter
 }
-
-export type AppData = {
-  dictionaries: Dictionary[]
-  settings: Settings
-}
+export type AppData = { version: 2; dictionaries: Dictionary[]; settings: Settings }

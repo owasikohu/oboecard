@@ -1,8 +1,8 @@
 # OboeCard v2 設計書
 
-> Status: implementation-ready draft · 2026-12-04  
+> Status: v2 specification · 2026-12-04
 > Base: `main` at `555219f862ac239be3568805492b138c6fb01d56`  
-> Target: `v2` (develop here); `v1` preserves the existing release. **Do not modify `main` until the user approves release.**
+> Target: `v2` (develop here); `v1` preserves the existing release. **`main` is the production branch; publish only on explicit approval.**
 
 ## 1. Product goal
 
