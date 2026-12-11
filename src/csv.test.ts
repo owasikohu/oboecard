@@ -31,8 +31,7 @@ describe('parseCsv', () => {
 describe('cardsToCsv', () => {
   it('学習履歴を含めず表裏だけを書き出す', () => {
     const [card] = parseCsv('表,裏\n"a,b","x\ny"')
-    card.correctCount = 4
-    card.bookmarked = true
+    card.mastery = 3
     expect(cardsToCsv([card])).toBe('表,裏\r\n"a,b","x\ny"')
   })
 })

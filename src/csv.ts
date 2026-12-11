@@ -1,4 +1,4 @@
-import { createId } from './data'
+import { createId, resetCard } from './data'
 import type { Card } from './types'
 
 export class CsvError extends Error {
@@ -85,15 +85,7 @@ export function parseCsv(source: string): Card[] {
     if (row.length !== 2) throw new CsvError(line, '列数が2列ではありません')
     if (row[0].value.trim() === '') throw new CsvError(line, '表が空です')
     if (row[1].value.trim() === '') throw new CsvError(line, '裏が空です')
-    return {
-      id: createId(),
-      front: row[0].value,
-      back: row[1].value,
-      correctCount: 0,
-      incorrectCount: 0,
-      lastReviewedAt: null,
-      bookmarked: false,
-    }
+    return resetCard({ id: createId(), front: row[0].value, back: row[1].value })
   })
 }
 

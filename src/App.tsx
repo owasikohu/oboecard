@@ -1,169 +1,163 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { cardsToCsv, CsvError, parseCsv } from './csv'
-import { createDictionary, loadData, parseAppData, recordAnswer, saveData, selectCards, shouldAutoRead, shuffled } from './data'
+import { createDictionary, loadData, parseAppData, resetCard, saveData, shouldAutoRead } from './data'
 import { downloadText, safeFileName } from './files'
-import type { AppData, Card, Dictionary, ReviewFilter, Settings } from './types'
+import { gradeSession, skipSession, startSession, undoSession, visibleSide, visibleText, wakeSession, type Session } from './learning/session'
+import { createSpeechController } from './tts'
+import type { AppData, Dictionary, Settings, Side } from './types'
 
-const filterLabels: Record<ReviewFilter, string> = {
-  unanswered: '未回答',
-  incorrect: '間違った問題',
-  correct: '正解した問題',
-  all: 'すべて',
-  bookmarked: 'ブックマーク',
-}
-
-function updateDictionary(data: AppData, dictionaryId: string, updater: (dictionary: Dictionary) => Dictionary): AppData {
-  return {
-    ...data,
-    dictionaries: data.dictionaries.map((dictionary) => dictionary.id === dictionaryId ? updater(dictionary) : dictionary),
-  }
-}
+const selected = (data: AppData) => data.dictionaries.find(item => item.id === data.settings.selectedDictionaryId) ?? null
+const replace = (data: AppData, dictionary: Dictionary): AppData =>
+  ({ ...data, dictionaries: data.dictionaries.map(item => item.id === dictionary.id ? dictionary : item) })
 
 function App() {
-  const [data, setData] = useState<AppData>(() => loadData())
+  const [model, setModel] = useState(() => {
+    const data = loadData()
+    return { data, session: startSession(selected(data), Date.now()) }
+  })
+  const latest = useRef(model)
+  const { data, session } = model
+  const [hasV1Data] = useState(() => {
+    try { return localStorage.getItem('oboecard.appData.v1') !== null } catch { return false }
+  })
   const [managerOpen, setManagerOpen] = useState(false)
   const [editingDictionaryId, setEditingDictionaryId] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
-  const [sessionIds, setSessionIds] = useState<string[]>([])
-  const [position, setPosition] = useState(0)
-  const [revealed, setRevealed] = useState(false)
-  const answeredIds = useRef(new Set<string>())
   const csvInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
+  const dialog = useRef<HTMLElement>(null)
+  const tts = useRef<ReturnType<typeof createSpeechController> | null>(null)
+  const ttsSupported = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
+  const selectedDictionary = selected(data)
+  const currentCard = selectedDictionary?.cards.find(card => card.id === session.cardId) ?? null
+  const text = (selectedDictionary && currentCard) ? visibleText(currentCard, selectedDictionary, session.revealed) : ''
 
-  const selectedDictionary = data.dictionaries.find((item) => item.id === data.settings.selectedDictionaryId) ?? null
-  const currentId = sessionIds[position]
-  const currentCard = selectedDictionary?.cards.find((card) => card.id === currentId) ?? null
-  const complete = sessionIds.length > 0 && position >= sessionIds.length
-  const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
-  const question = currentCard && (data.settings.flipMode === 'normal' ? currentCard.front : currentCard.back)
-  const response = currentCard && (data.settings.flipMode === 'normal' ? currentCard.back : currentCard.front)
-
-  const changeSettings = useCallback((settings: Partial<Settings>) => {
-    setData((current) => ({ ...current, settings: { ...current.settings, ...settings } }))
+  const commit = useCallback((nextData: AppData, nextSession: Session) => {
+    if (nextData !== latest.current.data) {
+      try { saveData(nextData) } catch {
+        setNotice('データを保存できませんでした。ブラウザの空き容量や保存設定をご確認ください。')
+        return false
+      }
+    }
+    const next = { data: nextData, session: nextSession }
+    latest.current = next
+    setModel(next)
+    return true
   }, [])
 
-  useEffect(() => saveData(data), [data])
+  const changeSettings = (settings: Partial<Settings>) => {
+    const current = latest.current
+    const changed = { ...current.data, settings: { ...current.data.settings, ...settings } }
+    const changedDictionary = changed.settings.selectedDictionaryId !== current.data.settings.selectedDictionaryId
+    return commit(changed, changedDictionary ? startSession(selected(changed), Date.now()) : current.session)
+  }
 
   useEffect(() => {
-    if (!selectedDictionary) {
-      setSessionIds([])
-      setPosition(0)
-      return
+    if (session.cardId || !Number.isFinite(session.nextAt)) return
+    const refresh = () => {
+      const current = latest.current
+      if (!current.session.cardId) commit(current.data, wakeSession(selected(current.data), current.session, Date.now()))
     }
-    const selected = selectCards(selectedDictionary.cards, data.settings.reviewFilter).map((card) => card.id)
-    setSessionIds(data.settings.shuffle ? shuffled(selected) : selected)
-    setPosition(0)
-    setRevealed(false)
-    answeredIds.current.clear()
-    // A review session is deliberately a snapshot. Answer counts do not reshuffle it mid-session.
-  }, [selectedDictionary?.id, data.settings.reviewFilter, data.settings.shuffle])
-
-  useEffect(() => {
-    setRevealed(false)
-  }, [data.settings.flipMode])
+    const timer = window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(0, session.nextAt - Date.now())))
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [commit, session])
 
   useEffect(() => {
     if (!managerOpen) return
-    const closeOnEscape = (event: KeyboardEvent) => {
+    const previous = document.activeElement as HTMLElement | null
+    dialog.current?.querySelector('button')?.focus()
+    const handle = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setManagerOpen(false)
+      if (event.key !== 'Tab') return
+      const controls = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled])') ?? [])]
+      const edge = event.shiftKey ? controls[0] : controls.at(-1)
+      if (edge && document.activeElement === edge) {
+        event.preventDefault()
+        ;(event.shiftKey ? controls.at(-1) : controls[0])?.focus()
+      }
     }
     document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', closeOnEscape)
+    window.addEventListener('keydown', handle)
     return () => {
       document.body.style.overflow = ''
-      window.removeEventListener('keydown', closeOnEscape)
+      window.removeEventListener('keydown', handle)
+      previous?.focus()
     }
   }, [managerOpen])
 
-  const goPrevious = useCallback(() => {
-    setPosition((value) => Math.max(0, value - 1))
-    setRevealed(false)
-  }, [])
-
-  const goNext = useCallback(() => {
-    setPosition((value) => Math.min(sessionIds.length, value + 1))
-    setRevealed(false)
-  }, [sessionIds.length])
-
+  const flip = useCallback(() => {
+    const current = latest.current
+    if (current.session.cardId) commit(current.data, { ...current.session, revealed: !current.session.revealed })
+  }, [commit])
   const answer = useCallback((correct: boolean) => {
-    if (!selectedDictionary || !currentCard || !revealed || answeredIds.current.has(currentCard.id)) return
-    answeredIds.current.add(currentCard.id)
-    const reviewedAt = new Date().toISOString()
-    setData((current) => updateDictionary(current, selectedDictionary.id, (dictionary) => ({
-      ...dictionary,
-      updatedAt: reviewedAt,
-      cards: dictionary.cards.map((card) => card.id === currentCard.id
-        ? recordAnswer(card, correct, data.settings.reviewFilter, reviewedAt)
-        : card),
-    })))
-    goNext()
-  }, [currentCard, data.settings.reviewFilter, goNext, revealed, selectedDictionary])
-
-  const toggleBookmark = (event?: MouseEvent) => {
-    event?.stopPropagation()
-    if (!selectedDictionary || !currentCard) return
-    setData((current) => updateDictionary(current, selectedDictionary.id, (dictionary) => ({
-      ...dictionary,
-      updatedAt: new Date().toISOString(),
-      cards: dictionary.cards.map((card) => card.id === currentCard.id ? { ...card, bookmarked: !card.bookmarked } : card),
-    })))
-  }
-
-  const speakText = useCallback((text: string) => {
-    if (!ttsSupported) return
-    window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(text)
-    if (data.settings.ttsLanguage !== 'auto') utterance.lang = data.settings.ttsLanguage === 'ja' ? 'ja-JP' : 'en-US'
-    utterance.rate = data.settings.ttsRate
-    window.speechSynthesis.speak(utterance)
-  }, [data.settings.ttsLanguage, data.settings.ttsRate, ttsSupported])
-
-  const speak = (event: MouseEvent, text: string) => {
-    event.stopPropagation()
-    speakText(text)
-  }
+    const current = latest.current
+    const dictionary = selected(current.data)
+    const graded = dictionary && gradeSession(dictionary, current.session, correct, Date.now())
+    if (graded) commit(replace(current.data, graded.dictionary), graded.session)
+  }, [commit])
+  const undo = useCallback(() => {
+    const current = latest.current
+    const restored = undoSession(current.session)
+    if (!restored) return
+    // Restore scheduling and the timestamp without undoing edits made in the manager.
+    const dictionary = selected(current.data)
+    if (dictionary?.id !== restored.dictionary.id) return
+    commit(replace(current.data, { ...dictionary, cards: restored.dictionary.cards, updatedAt: restored.dictionary.updatedAt }), restored.session)
+  }, [commit])
+  const skip = useCallback(() => {
+    const current = latest.current
+    const dictionary = selected(current.data)
+    if (dictionary) commit(current.data, skipSession(dictionary, current.session, Date.now()))
+  }, [commit])
 
   useEffect(() => {
-    if (managerOpen || !currentCard) return
-    const visibleSide = data.settings.flipMode === 'normal'
-      ? (revealed ? 'back' : 'front')
-      : (revealed ? 'front' : 'back')
-    if (!shouldAutoRead(data.settings.autoTtsMode, visibleSide)) return
-    const text = revealed ? response : question
-    if (text) speakText(text)
-    return () => window.speechSynthesis?.cancel()
-  }, [currentCard?.id, data.settings.autoTtsMode, data.settings.flipMode, data.settings.ttsLanguage, data.settings.ttsRate, managerOpen, question, response, revealed, speakText])
+    if (!ttsSupported) return
+    const controller = createSpeechController(window.speechSynthesis, value => new SpeechSynthesisUtterance(value))
+    tts.current = controller
+    return () => { controller.stop(); tts.current = null }
+  }, [ttsSupported])
+
+  const side = selectedDictionary && visibleSide(selectedDictionary, session.revealed)
+  const { autoTtsMode, ttsLanguage, ttsRate } = data.settings
+  useEffect(() => {
+    if (!managerOpen && side && shouldAutoRead(autoTtsMode, side)) tts.current?.speak(text, { ttsLanguage, ttsRate })
+    else tts.current?.stop()
+  }, [managerOpen, currentCard?.id, selectedDictionary?.id, side, text, autoTtsMode, ttsLanguage, ttsRate])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (managerOpen || target?.matches('input, textarea, select, button, [contenteditable="true"]')) return
-      if (event.code === 'Space') {
-        event.preventDefault()
-        if (currentCard) setRevealed((current) => !current)
-      } else if (event.key === '1') answer(false)
+      if (managerOpen || event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.code === 'Space' && !target?.closest('button')) { event.preventDefault(); flip() }
+      else if (event.key === '1') answer(false)
       else if (event.key === '2') answer(true)
-      else if (event.key === 'ArrowLeft') goPrevious()
-      else if (event.key === 'ArrowRight') goNext()
-      else if (event.key.toLowerCase() === 'r') changeSettings({ flipMode: data.settings.flipMode === 'normal' ? 'always' : 'normal' })
-      else if (event.key.toLowerCase() === 's') changeSettings({ shuffle: !data.settings.shuffle })
+      else if (event.key.toLowerCase() === 'u') undo()
+      else if (event.key.toLowerCase() === 's') skip()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [answer, changeSettings, currentCard, data.settings.flipMode, data.settings.shuffle, goNext, goPrevious, managerOpen])
+  }, [answer, flip, managerOpen, skip, undo])
+
+  function addDictionary(dictionary: Dictionary) {
+    const { data } = latest.current
+    return commit({ ...data, dictionaries: [...data.dictionaries, dictionary],
+      settings: { ...data.settings, selectedDictionaryId: dictionary.id } }, startSession(dictionary, Date.now()))
+  }
 
   const createNewDictionary = () => {
     const name = newName.trim()
-    if (!name) return
-    const dictionary = createDictionary(name)
-    setData((current) => ({
-      dictionaries: [...current.dictionaries, dictionary],
-      settings: { ...current.settings, selectedDictionaryId: dictionary.id },
-    }))
-    setNewName('')
-    setNotice(`「${name}」を作成しました`)
+    if (name && addDictionary(createDictionary(name))) {
+      setNewName('')
+      setNotice(`「${name}」を作成しました`)
+    }
   }
 
   const importCsv = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -172,13 +166,8 @@ function App() {
     if (!file) return
     try {
       const cards = parseCsv(await file.text())
-      const name = file.name.replace(/\.csv$/i, '') || '新しい辞書'
-      const dictionary = createDictionary(name, cards, file.name)
-      setData((current) => ({
-        dictionaries: [...current.dictionaries, dictionary],
-        settings: { ...current.settings, selectedDictionaryId: dictionary.id },
-      }))
-      setNotice(`「${name}」を読み込みました（${cards.length}枚）`)
+      const name = file.name.replace(/\.csv$/i, '').trim() || '新しい辞書'
+      if (addDictionary(createDictionary(name, cards, file.name))) setNotice(`「${name}」を読み込みました（${cards.length}枚）`)
     } catch (error) {
       const detail = error instanceof CsvError ? error.message : 'ファイルを読み取れませんでした'
       setNotice(`CSVの読み込みに失敗しました\n${detail}`)
@@ -192,53 +181,57 @@ function App() {
     try {
       const candidate = parseAppData(JSON.parse((await file.text()).replace(/^\uFEFF/, '')))
       if (!candidate) throw new Error('invalid')
-      if (!window.confirm('バックアップを復元しますか？\n現在の全データはバックアップの内容で置き換わります。')) return
-      setData(candidate)
-      const restoredDictionary = candidate.dictionaries.find((item) => item.id === candidate.settings.selectedDictionaryId)
-      const restoredIds = restoredDictionary ? selectCards(restoredDictionary.cards, candidate.settings.reviewFilter).map((card) => card.id) : []
-      setSessionIds(candidate.settings.shuffle ? shuffled(restoredIds) : restoredIds)
-      setPosition(0)
-      setRevealed(false)
-      answeredIds.current.clear()
-      setManagerOpen(false)
-      setNotice('バックアップを復元しました')
+      if (!window.confirm('v2バックアップを復元しますか？\n現在のv2データは置き換わります。')) return
+      if (commit(candidate, startSession(selected(candidate), Date.now()))) {
+        setManagerOpen(false)
+        setNotice('バックアップを復元しました')
+      }
     } catch {
-      setNotice('バックアップの読み込みに失敗しました\n現在のデータは変更されていません。')
+      setNotice('v2バックアップの読み込みに失敗しました\n現在のデータは変更されていません。')
     }
   }
 
   const renameDictionary = (dictionaryId: string, name: string) => {
-    if (!name.trim()) return
-    setData((current) => updateDictionary(current, dictionaryId, (dictionary) => ({
-      ...dictionary, name: name.trim(), updatedAt: new Date().toISOString(),
-    })))
+    const current = latest.current
+    const dictionary = current.data.dictionaries.find(item => item.id === dictionaryId)
+    if (!dictionary || !name.trim() || name.trim() === dictionary.name) return
+    commit(replace(current.data, { ...dictionary, name: name.trim(), updatedAt: new Date().toISOString() }), current.session)
   }
 
   const deleteDictionary = (dictionary: Dictionary) => {
     if (!window.confirm(`「${dictionary.name}」を削除しますか？\nこの操作は取り消せません。`)) return
-    setData((current) => {
-      const dictionaries = current.dictionaries.filter((item) => item.id !== dictionary.id)
-      const selectedDictionaryId = current.settings.selectedDictionaryId === dictionary.id
-        ? dictionaries[0]?.id ?? null
-        : current.settings.selectedDictionaryId
-      return { dictionaries, settings: { ...current.settings, selectedDictionaryId } }
-    })
+    const current = latest.current
+    const dictionaries = current.data.dictionaries.filter(item => item.id !== dictionary.id)
+    const selectedChanged = current.data.settings.selectedDictionaryId === dictionary.id
+    const changed = { ...current.data, dictionaries, settings: { ...current.data.settings,
+      selectedDictionaryId: selectedChanged ? dictionaries[0]?.id ?? null : current.data.settings.selectedDictionaryId } }
+    commit(changed, selectedChanged ? startSession(selected(changed), Date.now()) : current.session)
   }
 
-  const exportCards = (cards: Card[], suffix = '') => {
+  const resetDictionary = (dictionary: Dictionary, direction: Side = dictionary.direction) => {
+    if (!window.confirm(direction === dictionary.direction
+      ? `「${dictionary.name}」の学習状況を初期化しますか？`
+      : `「${dictionary.name}」の出題方向を変更すると学習状況が初期化されます。変更しますか？`)) return
+    const current = latest.current
+    const fresh = current.data.dictionaries.find(item => item.id === dictionary.id)
+    if (!fresh) return
+    const reset = { ...fresh, direction, updatedAt: new Date().toISOString(), cards: fresh.cards.map(resetCard) }
+    commit(replace(current.data, reset), selected(current.data)?.id === fresh.id ? startSession(reset, Date.now()) : current.session)
+  }
+
+  const exportCards = () => {
     if (!selectedDictionary) return
-    const fileName = `${safeFileName(selectedDictionary.name)}${suffix}.csv`
-    downloadText(cardsToCsv(cards), fileName, 'text/csv;charset=utf-8', true)
+    downloadText(cardsToCsv(selectedDictionary.cards), `${safeFileName(selectedDictionary.name)}.csv`, 'text/csv;charset=utf-8', true)
   }
 
-  const answeredCurrent = currentCard ? answeredIds.current.has(currentCard.id) : false
+  const next = Number.isFinite(session.nextAt)
+    ? new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(session.nextAt) : null
 
   return (
     <main className="app-shell">
       <header className="topbar">
         <button className="dictionary-trigger" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
           <span>{selectedDictionary?.name ?? '辞書を選択'}</span>
-          <small aria-label="進捗">{sessionIds.length ? `${Math.min(position + 1, sessionIds.length)} / ${sessionIds.length}` : '—'}</small>
         </button>
         <button className="brand" onClick={() => setManagerOpen(true)} aria-label="辞書管理を開く">
           <span className="brand-main"><img src="/icon.svg" alt="" /><span>OboeCard</span></span>
@@ -250,55 +243,30 @@ function App() {
 
       {selectedDictionary ? (
         <>
-          <section className="review-controls" aria-label="復習設定">
-            <label>出題対象
-              <select value={data.settings.reviewFilter} onChange={(event) => changeSettings({ reviewFilter: event.target.value as ReviewFilter })}>
-                {Object.entries(filterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <label>出題順
-              <select value={data.settings.shuffle ? 'shuffle' : 'ordered'} onChange={(event) => changeSettings({ shuffle: event.target.value === 'shuffle' })}>
-                <option value="shuffle">シャッフル</option><option value="ordered">辞書順</option>
-              </select>
-            </label>
-          </section>
-
           <section className="study-area">
             {selectedDictionary.cards.length === 0 ? (
               <EmptyState title="この辞書にはカードがありません" detail="CSVを読み込んで新しい辞書を作成してください。" action={() => setManagerOpen(true)} />
-            ) : sessionIds.length === 0 ? (
-              <EmptyState title="この条件に合うカードがありません" detail="出題対象を変更してみてください。" />
-            ) : complete ? (
-              <EmptyState title="今回の復習が終わりました" detail={`${sessionIds.length}枚のカードを確認しました。`} action={() => {
-                const cards = selectCards(selectedDictionary.cards, data.settings.reviewFilter).map((card) => card.id)
-                setSessionIds(data.settings.shuffle ? shuffled(cards) : cards)
-                setPosition(0); setRevealed(false); answeredIds.current.clear()
-              }} actionLabel="もう一度" />
-            ) : currentCard ? (
-              <article className={`flashcard ${revealed ? 'is-revealed' : ''}`} onClick={() => setRevealed((current) => !current)} aria-live="polite">
+            ) : !currentCard ? (
+              <EmptyState title="いま復習するカードはありません" detail={next ? `次に出題できる時刻：${next}` : '復習の時刻までお待ちください。'} />
+            ) : (
+              <article className={`flashcard ${session.revealed ? 'is-revealed' : ''}`}>
+                <button className="card-content" onClick={flip} type="button" aria-label={`${session.revealed ? '答え' : '問題'}：${text}。タップで表裏切替`}>
+                  <span className="side-label">{session.revealed ? '答え' : '問題'}</span>
+                  <span className="card-text" aria-live="polite">{text}</span>
+                  <span className="answer-hint">タップで表裏切替</span>
+                </button>
                 <div className="card-tools">
-                  <button className={`tool-button ${currentCard.bookmarked ? 'active' : ''}`} onClick={toggleBookmark} aria-pressed={currentCard.bookmarked}>
-                    {currentCard.bookmarked ? '★ 保存済み' : '☆ ブックマーク'}
-                  </button>
-                  <button className="tool-button" onClick={(event) => speak(event, revealed ? response || '' : question || '')} disabled={!ttsSupported}>
-                    読み上げ
-                  </button>
-                </div>
-                <div className="card-content">
-                  <p className="side-label">{revealed ? '答え' : '問題'}</p>
-                  <p className="card-text">{revealed ? response : question}</p>
-                  {!revealed && <button className="reveal-button" onClick={(event) => { event.stopPropagation(); setRevealed(true) }}>答えを見る</button>}
-                  {revealed && <p className="answer-hint">カードをタップすると問題に戻ります</p>}
+                  <button className="tool-button" onClick={() => tts.current?.speak(text, { ttsLanguage, ttsRate })} disabled={!ttsSupported}>読み上げ</button>
                 </div>
               </article>
-            ) : null}
+            )}
           </section>
 
           <nav className="answer-dock" aria-label="カード操作">
-            <button className="nav-button" onClick={goPrevious} disabled={position === 0}>前へ</button>
-            <button className="answer-button incorrect" onClick={() => answer(false)} disabled={!revealed || !currentCard || answeredCurrent}>不正解 <kbd>1</kbd></button>
-            <button className="answer-button correct" onClick={() => answer(true)} disabled={!revealed || !currentCard || answeredCurrent}>正解 <kbd>2</kbd></button>
-            <button className="nav-button" onClick={goNext} disabled={position >= sessionIds.length}>次へ</button>
+            <button className="nav-button" onClick={undo} disabled={!session.undo}>元に戻す <kbd>U</kbd></button>
+            <button className="nav-button" onClick={skip} disabled={!currentCard}>スキップ <kbd>S</kbd></button>
+            <button className="answer-button incorrect" onClick={() => answer(false)} disabled={!session.revealed || !currentCard}>不正解 <kbd>1</kbd></button>
+            <button className="answer-button correct" onClick={() => answer(true)} disabled={!session.revealed || !currentCard}>正解 <kbd>2</kbd></button>
           </nav>
         </>
       ) : (
@@ -306,6 +274,7 @@ function App() {
           <span className="welcome-mark" aria-hidden="true">表 / 裏</span>
           <h1>最初の辞書を用意しましょう</h1>
           <p>空の辞書を作るか、表と裏の2列CSVを読み込みます。データはこの端末だけに保存されます。</p>
+          {hasV1Data && <p>v1のデータは残っています。辞書を引き継ぐには、v1で書き出したCSVを読み込んでください。</p>}
           <div className="welcome-actions">
             <button className="primary-button" onClick={() => setManagerOpen(true)}>辞書を作成</button>
             <button className="secondary-button" onClick={() => csvInput.current?.click()}>CSVを読み込む</button>
@@ -315,7 +284,7 @@ function App() {
 
       {managerOpen && (
         <div className="overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setManagerOpen(false) }}>
-          <section className="manager" role="dialog" aria-modal="true" aria-labelledby="manager-title">
+          <section ref={dialog} className="manager" role="dialog" aria-modal="true" aria-labelledby="manager-title">
             <header className="manager-header"><h2 id="manager-title">辞書と設定</h2><button className="icon-button" onClick={() => setManagerOpen(false)}>閉じる</button></header>
             <div className="manager-scroll">
               <section className="manager-section">
@@ -330,7 +299,7 @@ function App() {
                   {data.dictionaries.map((dictionary) => (
                     <div className={`dictionary-item ${dictionary.id === selectedDictionary?.id ? 'selected' : ''}`} key={dictionary.id}>
                       <div className="dictionary-row">
-                        <button className="dictionary-select" onClick={() => { changeSettings({ selectedDictionaryId: dictionary.id }); setManagerOpen(false) }}>
+                        <button className="dictionary-select" onClick={() => { if (changeSettings({ selectedDictionaryId: dictionary.id })) setManagerOpen(false) }}>
                           <strong>{dictionary.name}</strong><small>{dictionary.cards.length}枚</small>
                         </button>
                         <button className="dictionary-edit-toggle" aria-expanded={editingDictionaryId === dictionary.id} onClick={() => setEditingDictionaryId((current) => current === dictionary.id ? null : dictionary.id)}>編集</button>
@@ -338,7 +307,9 @@ function App() {
                       {editingDictionaryId === dictionary.id && (
                         <div className="dictionary-edit">
                           <label>辞書名<input defaultValue={dictionary.name} onBlur={(event) => renameDictionary(dictionary.id, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
-                          <button className="danger-text" onClick={() => deleteDictionary(dictionary)}>辞書を削除</button>
+                          <label>出題方向<select value={dictionary.direction} onChange={event => resetDictionary(dictionary, event.target.value as Side)}><option value="front">表 → 裏</option><option value="back">裏 → 表</option></select></label>
+                          <div className="dictionary-actions"><button className="danger-text" onClick={() => resetDictionary(dictionary)}>学習状況をリセット</button>
+                          <button className="danger-text" onClick={() => deleteDictionary(dictionary)}>辞書を削除</button></div>
                         </div>
                       )}
                     </div>
@@ -348,7 +319,6 @@ function App() {
 
               <section className="manager-section">
                 <h3>復習設定</h3>
-                <label className="setting-row"><span>出題方向</span><select value={data.settings.flipMode} onChange={(event) => changeSettings({ flipMode: event.target.value as Settings['flipMode'] })}><option value="normal">通常</option><option value="always">常に反転</option></select></label>
                 <label className="setting-row"><span>読み上げ言語</span><select value={data.settings.ttsLanguage} onChange={(event) => changeSettings({ ttsLanguage: event.target.value as Settings['ttsLanguage'] })}><option value="auto">自動</option><option value="ja">日本語</option><option value="en">英語</option></select></label>
                 <label className="setting-row rate-setting"><span><strong>読み上げ速度</strong><small>0.5〜2.0倍</small></span><span className="rate-control"><input type="range" min="0.5" max="2" step="0.1" value={data.settings.ttsRate} onChange={(event) => changeSettings({ ttsRate: Number(event.target.value) })} disabled={!ttsSupported} /><output>{data.settings.ttsRate.toFixed(1)}倍</output></span></label>
                 <label className="setting-row"><span><strong>自動読み上げ</strong><small>CSV本来の表・裏を指定</small></span><select value={data.settings.autoTtsMode} onChange={(event) => changeSettings({ autoTtsMode: event.target.value as Settings['autoTtsMode'] })} disabled={!ttsSupported}><option value="off">しない</option><option value="front">表</option><option value="back">裏</option><option value="both">両面</option></select></label>
@@ -358,19 +328,17 @@ function App() {
               <section className="manager-section">
                 <h3>書き出し</h3>
                 <div className="button-stack">
-                  <button disabled={!selectedDictionary} onClick={() => selectedDictionary && exportCards(selectedDictionary.cards)}>現在の辞書をCSV出力</button>
-                  <button disabled={!selectedDictionary} onClick={() => selectedDictionary && exportCards(selectCards(selectedDictionary.cards, data.settings.reviewFilter), `_${filterLabels[data.settings.reviewFilter]}`)}>現在の出題対象をCSV出力</button>
-                  <button disabled={!selectedDictionary} onClick={() => selectedDictionary && exportCards(selectedDictionary.cards.filter((card) => card.bookmarked), '_ブックマーク')}>ブックマークだけをCSV出力</button>
-                  <button onClick={() => downloadText(JSON.stringify(data, null, 2), `oboecard_backup_${new Date().toISOString().slice(0, 10)}.json`, 'application/json')}>全データをJSONバックアップ</button>
+                  <button disabled={!selectedDictionary} onClick={exportCards}>現在の辞書をCSV出力</button>
+                  <button onClick={() => downloadText(JSON.stringify(data, null, 2), `oboecard_v2_backup_${new Date().toISOString().slice(0, 10)}.json`, 'application/json')}>全データをJSONバックアップ</button>
                   <button onClick={() => jsonInput.current?.click()}>JSONバックアップを復元</button>
                 </div>
-                <p className="manager-note">復元すると、現在の全データがバックアップ内容で置き換わります。</p>
+                <p className="manager-note">v2のJSONのみ復元できます。v1の辞書はv1からCSVで書き出して読み込み直せます（学習状況は引き継ぎません）。</p>
               </section>
 
               <section className="manager-section shortcuts">
                 <h3>キーボード</h3>
                 <p><kbd>Space</kbd> 表裏切替　<kbd>1</kbd> 不正解　<kbd>2</kbd> 正解</p>
-                <p><kbd>←</kbd><kbd>→</kbd> 移動　<kbd>R</kbd> 反転　<kbd>S</kbd> シャッフル</p>
+                <p><kbd>U</kbd> 元に戻す　<kbd>S</kbd> スキップ</p>
               </section>
             </div>
           </section>
